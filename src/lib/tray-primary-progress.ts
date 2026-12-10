@@ -40,6 +40,8 @@ export type TrayPrimaryBar = {
   label?: string
   /** True when the value came from the provider's declared weekly line. */
   weekly?: boolean
+  /** True when the value came from the provider's declared or inferred monthly line. */
+  monthly?: boolean
   /** The line's pace in its window, when it has a reset time and a window length. */
   pace?: PaceStatus
 }
@@ -62,6 +64,7 @@ export function getTrayPrimaryBars(args: {
   pluginId?: string
   preferredMetric?: string
   preferWeekly?: boolean
+  preferMonthly?: boolean
   nowMs?: number
   /** Weekly pace counts Monday to Friday only. */
   workdays?: boolean
@@ -75,6 +78,7 @@ export function getTrayPrimaryBars(args: {
     pluginId,
     preferredMetric,
     preferWeekly = false,
+    preferMonthly = false,
     nowMs = Date.now(),
     workdays = false,
   } = args
@@ -104,9 +108,10 @@ export function getTrayPrimaryBars(args: {
     let fraction: number | undefined
     let label: string | undefined
     let weekly: true | undefined
+    let monthly: true | undefined
     let pace: PaceStatus | undefined
     if (data) {
-      // Prefer an explicitly chosen metric, then the declared weekly line when
+      // Prefer an explicitly chosen metric, then the declared weekly/monthly line when
       // requested, otherwise fall back to the first primary candidate in data.
       const hasPreferred =
         preferredMetric !== undefined &&
@@ -119,17 +124,38 @@ export function getTrayPrimaryBars(args: {
         weeklyLabel !== undefined &&
         data.lines.some((line) => isProgressLine(line) && line.label === weeklyLabel)
 
+      const monthlyFallbackLine =
+        !hasPreferred && !usesWeekly && preferMonthly && !meta.monthlyCandidate
+          ? data.lines.find(
+              (line): line is ProgressLine =>
+                isProgressLine(line) &&
+                line.label !== meta.weeklyCandidate &&
+                typeof line.periodDurationMs === "number" &&
+                line.periodDurationMs >= 25 * 24 * 3600_000
+            )
+          : undefined
+      const monthlyLabel =
+        !hasPreferred && !usesWeekly && preferMonthly
+          ? (meta.monthlyCandidate ?? monthlyFallbackLine?.label)
+          : undefined
+      const usesMonthly =
+        monthlyLabel !== undefined &&
+        data.lines.some((line) => isProgressLine(line) && line.label === monthlyLabel)
+
       const metricLabel = hasPreferred
         ? preferredMetric
         : usesWeekly
           ? weeklyLabel
-          : meta.primaryCandidates.find((candidate) =>
-              data.lines.some((line) => isProgressLine(line) && line.label === candidate)
-            )
+          : usesMonthly
+            ? monthlyLabel
+            : meta.primaryCandidates.find((candidate) =>
+                data.lines.some((line) => isProgressLine(line) && line.label === candidate)
+              )
 
       if (metricLabel) {
         label = metricLabel
         weekly = usesWeekly || undefined
+        monthly = usesMonthly || undefined
         const metricLine = data.lines.find(
           (line): line is ProgressLine =>
             isProgressLine(line) && line.label === metricLabel
@@ -150,7 +176,7 @@ export function getTrayPrimaryBars(args: {
       }
     }
 
-    out.push({ id, fraction, label, weekly, ...(pace && { pace }) })
+    out.push({ id, fraction, label, weekly, monthly, ...(pace && { pace }) })
     if (out.length >= maxBars) break
   }
 

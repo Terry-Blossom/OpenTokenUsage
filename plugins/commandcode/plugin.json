@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "commandcode",
+  "name": "Command Code",
+  "version": "0.0.1",
+  "entry": "plugin.js",
+  "icon": "icon.svg",
+  "brandColor": "#10B981",
+  "links": [
+    { "label": "Billing", "url": "https://app.commandcode.ai/settings/billing" }
+  ],
+  "wsl": { "login": ["~/.commandcode/auth.json"] },
+  "lines": [
+    { "type": "progress", "label": "Session", "scope": "overview", "primaryOrder": 1 },
+    { "type": "progress", "label": "Weekly", "scope": "overview", "primaryOrder": 2, "period": "weekly" },
+    { "type": "progress", "label": "Monthly", "scope": "overview", "period": "monthly" }
+  ]
+}

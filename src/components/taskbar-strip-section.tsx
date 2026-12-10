@@ -45,6 +45,7 @@ const LINE_MODE_LABELS = {
   both: "settings.strip.lineBoth",
   session: "label.Session",
   weekly: "label.Weekly",
+  monthly: "label.Monthly",
 } as const
 
 const COLOR_MODE_LABELS = {

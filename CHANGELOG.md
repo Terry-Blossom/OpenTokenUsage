@@ -1,5 +1,16 @@
 # Changelog
 
+## v0.10.0
+
+Command Code GOAT support, monthly usage display in the taskbar strip and tray, and Android-ported Cursor, Grok, and Antigravity improvements.
+
+### New Features
+- **Command Code (`commandcode`)**: Added Command Code GOAT provider tracking 5-hour session, weekly, and monthly credit limits from `~/.commandcode/auth.json`, environment variables, or manual credentials
+- **Monthly View**: Added `monthlyCandidate` (`period: "monthly"`) support in plugin manifests (`commandcode`, `opencode-go`, `copilot`), `"monthly"` line mode in the taskbar strip, and automatic monthly fallback when a provider has no weekly metric
+- **Cursor**: Added `crsr_...` API key exchange & automatic re-exchange on 401/403, plus Cursor X Subscription and Premium plan detection
+- **Grok**: Added `crsr_...` API key exchange for Cursor Grok Bot endpoints with clearer error reporting for pooled/ineligible plans
+- **Antigravity**: Added Google OAuth Client ID and Client Secret configuration in Settings → Providers, PKCE browser sign-in, and Cloud Code compatible User-Agent/refresh handling
+
 ## v0.9.3
 
 Live sessions show which model and thinking level each session runs on, Factory shows its real limits, and Antigravity's CLI stays quiet.

@@ -484,4 +484,34 @@ describe("taskbar strip monitors", () => {
     expect(normalizeStripDpis([])).toBeNull()
     expect(normalizeStripDpis("96")).toBeNull()
   })
+
+  it("supports monthly lineMode and falls back to monthly when weekly is absent", () => {
+    expect(normalizeTaskbarStripStyle({ lineModes: { commandcode: "monthly" } }).lineModes).toEqual({ commandcode: "monthly" })
+    const items = buildTaskbarStripItems({
+      order: ["opencode-go", "commandcode"],
+      primaryBars: [
+        { id: "opencode-go", fraction: 0.25, label: "Session" },
+        { id: "commandcode", fraction: 0.1, label: "Session" },
+      ],
+      weeklyBars: [
+        { id: "opencode-go", fraction: 0.25, label: "Session" },
+        { id: "commandcode", fraction: 0.5, label: "Weekly", weekly: true },
+      ],
+      monthlyBars: [
+        { id: "opencode-go", fraction: 0.72, label: "Monthly", monthly: true },
+        { id: "commandcode", fraction: 0.88, label: "Monthly", monthly: true },
+      ],
+      pluginsMeta: [
+        { id: "opencode-go", name: "OpenCode Go", iconUrl: "", brandColor: "#000000", lines: [], primaryCandidates: ["Session"], monthlyCandidate: "Monthly" },
+        { id: "commandcode", name: "Command Code", iconUrl: "", brandColor: "#10B981", lines: [], primaryCandidates: ["Session"], weeklyCandidate: "Weekly", monthlyCandidate: "Monthly" },
+      ],
+      pluginStates: {},
+      onLightTaskbar: false,
+      logoColors: true,
+      displayMode: "used",
+      style: { ...DEFAULT_TASKBAR_STRIP_STYLE, lineModes: { commandcode: "monthly" } },
+    })
+    expect(items[0]?.lines.map((l) => l.text)).toEqual(["25%", "72%"])
+    expect(items[1]?.lines.map((l) => l.text)).toEqual(["88%"])
+  })
 })

@@ -1,14 +1,14 @@
 {
   "name": "openusage",
   "private": true,
-  "version": "0.9.3",
+  "version": "0.10.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
     "build:release": "./scripts/build-release.sh",
     "ccusage:bump": "bun ./scripts/bump-ccusage-version.mjs",
-    "bundle:plugins": "bun copy-bundled.cjs",
+    "bundle:plugins": "node copy-bundled.cjs",
     "preview": "vite preview",
     "test": "vitest",
     "test:watch": "vitest --watch",

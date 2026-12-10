@@ -2571,4 +2571,93 @@ describe("cursor plugin", () => {
     expect(() => plugin.probe(ctx)).toThrow("Token expired")
     expect(ctx.host.fs.readText(ctx.app.pluginDataDir + "/access-token.json")).toBe("{}")
   })
+
+  it("exchanges crsr_ API key for session token and re-exchanges on 401", async () => {
+    const ctx = makeCtx()
+    const firstToken = makeJwt({ exp: Math.floor(Date.now() / 1000) + 3600, sub: "auth0|user_crsr" })
+    const secondToken = makeJwt({ exp: Math.floor(Date.now() / 1000) + 7200, sub: "auth0|user_crsr" })
+    ctx.host.env.get.mockImplementation((name) => (name === "CURSOR_API_KEY" ? "crsr_test_key_123" : null))
+    let exchangeCount = 0
+    ctx.host.http.request.mockImplementation((opts) => {
+      if (String(opts.url).includes("/auth/exchange_user_api_key")) {
+        expect(opts.headers.Authorization).toBe("Bearer crsr_test_key_123")
+        exchangeCount += 1
+        return {
+          status: 200,
+          bodyText: JSON.stringify({ accessToken: exchangeCount === 1 ? firstToken : secondToken }),
+        }
+      }
+      if (String(opts.url).includes("GetCurrentPeriodUsage")) {
+        if (opts.headers.Authorization === "Bearer " + firstToken) {
+          return { status: 401, bodyText: "" }
+        }
+        expect(opts.headers.Authorization).toBe("Bearer " + secondToken)
+        return {
+          status: 200,
+          bodyText: JSON.stringify({
+            enabled: true,
+            planUsage: { totalSpend: 500, limit: 2000, remaining: 1500 },
+          }),
+        }
+      }
+      if (String(opts.url).includes("GetPlanInfo")) {
+        return { status: 200, bodyText: JSON.stringify({ planInfo: { planName: "Pro" } }) }
+      }
+      return { status: 404, bodyText: "" }
+    })
+
+    const plugin = await loadPlugin()
+    const res = plugin.probe(ctx)
+    expect(exchangeCount).toBe(2)
+    expect(res.plan).toBe("Pro")
+    expect(res.lines.some((l) => l.label === "Total usage")).toBe(true)
+  })
+
+  it("shows only Total usage for Cursor X Subscription and Premium plans", async () => {
+    const ctx = makeCtx()
+    const token = makeJwt({ exp: Math.floor(Date.now() / 1000) + 3600, sub: "auth0|user_x" })
+    ctx.host.sqlite.query.mockImplementation((db, sql) => {
+      if (String(sql).includes("cursorAuth/accessToken")) return JSON.stringify([{ value: token }])
+      return JSON.stringify([])
+    })
+    ctx.host.http.request.mockImplementation((opts) => {
+      if (String(opts.url).includes("GetCurrentPeriodUsage")) {
+        return {
+          status: 200,
+          bodyText: JSON.stringify({
+            enabled: true,
+            billingCycleStart: 1700000000000,
+            billingCycleEnd: 1700604800000,
+            planUsage: {
+              totalPercentUsed: 42.5,
+              autoPercentUsed: 10,
+              apiPercentUsed: 20,
+            },
+            spendLimitUsage: {
+              individualLimit: 5000,
+              individualRemaining: 5000,
+            },
+          }),
+        }
+      }
+      if (String(opts.url).includes("GetPlanInfo")) {
+        return {
+          status: 200,
+          bodyText: JSON.stringify({
+            isMerged: true,
+            planInfo: { planName: "Premium" },
+          }),
+        }
+      }
+      return { status: 404, bodyText: "" }
+    })
+
+    const plugin = await loadPlugin()
+    const res = plugin.probe(ctx)
+    expect(res.plan).toBe("Premium")
+    expect(res.lines).toHaveLength(1)
+    expect(res.lines[0].label).toBe("Total usage")
+    expect(res.lines[0].used).toBe(42.5)
+    expect(res.lines[0].format).toEqual({ kind: "percent" })
+  })
 })

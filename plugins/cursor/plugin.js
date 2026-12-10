@@ -7,6 +7,7 @@
   const USAGE_URL = BASE_URL + "/aiserver.v1.DashboardService/GetCurrentPeriodUsage"
   const PLAN_URL = BASE_URL + "/aiserver.v1.DashboardService/GetPlanInfo"
   const REFRESH_URL = BASE_URL + "/oauth/token"
+  const EXCHANGE_API_KEY_URL = BASE_URL + "/auth/exchange_user_api_key"
   const CREDITS_URL = BASE_URL + "/aiserver.v1.DashboardService/GetCreditGrantsBalance"
   const GROK_BOT_USAGE_URL = BASE_URL + "/aiserver.v1.DashboardService/GetSandUsageStatus"
   const REST_USAGE_URL = "https://cursor.com/api/usage"
@@ -19,6 +20,8 @@
   const LOGIN_HINT = "Sign in via Cursor app or run `agent login`."
   const SAFE_STORAGE_PREFIX = "cursor-safe-storage:v1:"
   const CACHED_ACCESS_TOKEN_FILE = "access-token.json"
+  const API_KEY_ENV = "CURSOR_API_KEY"
+  const API_KEY_FILE = "api-key.json"
 
   function readStateValue(ctx, key) {
     try {
@@ -192,6 +195,90 @@
       return null
     }
     return record.token
+  }
+
+  function takeCachedAccessTokenForKey(ctx, apiKey) {
+    const record = readCacheRecord(ctx)
+    if (!record) return null
+    const expected = refreshFingerprint(ctx, apiKey)
+    if (!expected || record.refreshFingerprint !== expected) {
+      discardCachedAccessToken(ctx)
+      return null
+    }
+    return record.token
+  }
+
+  function loadCursorApiKey(ctx) {
+    if (ctx.host.env && typeof ctx.host.env.get === "function") {
+      try {
+        const envKey = ctx.host.env.get(API_KEY_ENV)
+        if (typeof envKey === "string" && envKey.trim().indexOf("crsr_") === 0) {
+          return envKey.trim()
+        }
+      } catch (e) {
+        ctx.host.log.warn("env read failed for " + API_KEY_ENV + ": " + String(e))
+      }
+    }
+    const sqliteKeyRaw = readStateValue(ctx, "cursorAuth/apiKey")
+    const sqliteKey = decodeStoredToken(ctx, sqliteKeyRaw)
+    if (typeof sqliteKey === "string" && sqliteKey.trim().indexOf("crsr_") === 0) {
+      return sqliteKey.trim()
+    }
+    const keyPath = ctx.app.pluginDataDir + "/" + API_KEY_FILE
+    try {
+      if (ctx.host.fs && ctx.host.fs.exists(keyPath)) {
+        const parsed = ctx.util.tryParseJson(ctx.host.fs.readText(keyPath))
+        const fileKey = parsed && typeof parsed.apiKey === "string" ? parsed.apiKey.trim() : ""
+        if (fileKey.indexOf("crsr_") === 0) return fileKey
+      }
+    } catch (e) {
+      ctx.host.log.warn("failed to read " + API_KEY_FILE + ": " + String(e))
+    }
+    return null
+  }
+
+  function exchangeApiKey(ctx, apiKey) {
+    ctx.host.log.info("exchanging Cursor API key (crsr_) for session token")
+    let resp
+    try {
+      resp = ctx.util.request({
+        method: "POST",
+        url: EXCHANGE_API_KEY_URL,
+        headers: {
+          Authorization: "Bearer " + apiKey,
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        bodyText: "{}",
+        timeoutMs: 15000,
+      })
+    } catch (e) {
+      ctx.host.log.error("API key exchange exception: " + String(e))
+      throw "Cursor API key exchange failed. Check your connection."
+    }
+
+    if (ctx.util.isAuthStatus(resp.status)) {
+      discardCachedAccessToken(ctx)
+      throw "Cursor API key (crsr_) authentication failed. " + LOGIN_HINT
+    }
+    if (resp.status < 200 || resp.status >= 300) {
+      throw "Cursor API key exchange failed (HTTP " + String(resp.status) + ")."
+    }
+
+    const body = ctx.util.tryParseJson(resp.bodyText)
+    if (!body || typeof body !== "object") {
+      throw "Cursor API key exchange response invalid."
+    }
+    const accessToken =
+      (typeof body.accessToken === "string" && body.accessToken.trim()) ||
+      (typeof body.access_token === "string" && body.access_token.trim()) ||
+      (typeof body.token === "string" && body.token.trim()) ||
+      ""
+    if (!accessToken) {
+      throw "Cursor API key exchange response missing access token."
+    }
+    writeCacheRecord(ctx, accessToken, apiKey)
+    return accessToken
   }
 
   function loadAuthState(ctx) {
@@ -467,8 +554,40 @@
     return normalizedMembership(local) || normalizedMembership(summary)
   }
 
+  function isXSubscriptionMembership(value) {
+    var v = normalizedMembership(value)
+    return v === "plus" || v === "premium" || v === "super" || (v !== null && v.indexOf("unified_") === 0)
+  }
+
+  function isXSubscriptionPlanName(value) {
+    var v = typeof value === "string" ? value.trim().toLowerCase().replace(/_/g, " ") : ""
+    return v === "plus" || v === "premium" || v === "super" || v === "unified ultra"
+  }
+
+  function looksLikeUnifiedUsage(planUsage) {
+    if (!planUsage || typeof planUsage !== "object") return false
+    if (readNumber(planUsage.totalPercentUsed) === null) return false
+    var keys = ["limit", "remaining", "totalSpend", "includedSpend"]
+    for (var i = 0; i < keys.length; i++) {
+      var val = readNumber(planUsage[keys[i]])
+      if (val !== null && val > 0) return false
+    }
+    return true
+  }
+
+  function membershipDisplayName(value) {
+    var v = normalizedMembership(value)
+    if (!v) return null
+    if (v === "pro_plus" || v === "pro plus") return "Pro+"
+    if (v === "unified_ultra" || v === "unified ultra") return "Ultra"
+    if (v === "plus") return "Plus"
+    if (v === "premium") return "Premium"
+    if (v === "super") return "Super"
+    return value
+  }
+
   function planLabelFor(ctx, name) {
-    return name ? ctx.fmt.planLabel(name) || null : null
+    return name ? ctx.fmt.planLabel(membershipDisplayName(name) || name) || null : null
   }
 
   function fetchStripeBalance(ctx, accessToken) {
@@ -684,22 +803,23 @@
 
   function probe(ctx) {
     const authState = loadAuthState(ctx)
+    const cursorApiKey = loadCursorApiKey(ctx)
     let accessToken = authState.accessToken
     const refreshTokenValue = authState.refreshToken
     const authSource = authState.source
 
-    if (!accessToken && !refreshTokenValue) {
+    if (!accessToken && !refreshTokenValue && !cursorApiKey) {
       discardCachedAccessToken(ctx)
       ctx.host.log.error("probe failed: no access or refresh token in sqlite/keychain")
       throw "Not logged in. " + LOGIN_HINT
     }
 
-    ctx.host.log.info("tokens loaded from " + authSource + ": accessToken=" + (accessToken ? "yes" : "no") + " refreshToken=" + (refreshTokenValue ? "yes" : "no"))
+    ctx.host.log.info("tokens loaded from " + (authSource || (cursorApiKey ? "api-key" : "none")) + ": accessToken=" + (accessToken ? "yes" : "no") + " refreshToken=" + (refreshTokenValue ? "yes" : "no"))
 
     const nowMs = Date.now()
     const cached = authSource === "sqlite" && !authState.writeSqlite && needsRefresh(ctx, accessToken, nowMs)
       ? takeCachedAccessToken(ctx, accessToken, refreshTokenValue)
-      : null
+      : (!accessToken && cursorApiKey ? takeCachedAccessTokenForKey(ctx, cursorApiKey) : null)
     // Inside the buffer it is refreshed below and kept if that refresh fails.
     if (cached && !hasExpired(ctx, cached, nowMs)) {
       accessToken = cached
@@ -709,12 +829,17 @@
     if (needsRefresh(ctx, accessToken, nowMs)) {
       ctx.host.log.info("token needs refresh (expired or expiring soon)")
       let refreshed = null
-      try {
-        refreshed = refreshToken(ctx, refreshTokenValue, authSource, authState.writeSqlite)
-      } catch (e) {
-        // If refresh fails but we have an access token, try it anyway
-        ctx.host.log.warn("refresh failed but have access token, will try: " + String(e))
-        if (!accessToken) throw e
+      if (refreshTokenValue) {
+        try {
+          refreshed = refreshToken(ctx, refreshTokenValue, authSource, authState.writeSqlite)
+        } catch (e) {
+          // If refresh fails but we have an access token or crsr_ key, try it
+          ctx.host.log.warn("refresh failed: " + String(e))
+          if (!accessToken && !cursorApiKey) throw e
+        }
+      }
+      if (!refreshed && cursorApiKey) {
+        refreshed = exchangeApiKey(ctx, cursorApiKey)
       }
       if (refreshed) {
         accessToken = refreshed
@@ -748,7 +873,9 @@
             accessToken = authState.accessToken
             return authState.accessToken
           }
-          const refreshed = refreshToken(ctx, refreshTokenValue, authSource, authState.writeSqlite)
+          const refreshed = refreshTokenValue
+            ? refreshToken(ctx, refreshTokenValue, authSource, authState.writeSqlite)
+            : (cursorApiKey ? exchangeApiKey(ctx, cursorApiKey) : null)
           if (refreshed) accessToken = refreshed
           return refreshed
         },
@@ -781,12 +908,16 @@
     // Fetch plan info early (needed for request-based fallback detection)
     let planName = ""
     let planInfoUnavailable = false
+    let mergedByPlan = false
     try {
       const planResp = connectPost(ctx, PLAN_URL, accessToken)
       if (planResp.status >= 200 && planResp.status < 300) {
         const plan = ctx.util.tryParseJson(planResp.bodyText)
         if (plan && plan.planInfo && plan.planInfo.planName) {
           planName = plan.planInfo.planName
+        }
+        if (plan && (plan.isMerged === true || (plan.planInfo && plan.planInfo.isMerged === true))) {
+          mergedByPlan = true
         }
       } else {
         planInfoUnavailable = true
@@ -929,6 +1060,55 @@
     var cycleEnd = Number(usage.billingCycleEnd)
     if (Number.isFinite(cycleStart) && Number.isFinite(cycleEnd) && cycleEnd > cycleStart) {
       billingPeriodMs = cycleEnd - cycleStart // already in ms
+    }
+
+    // X Subscription / unified plans: show only Total usage and hide legacy Plan/On-demand/Grok Bot lines.
+    var summaryForX = null
+    if (!isTeamAccount && !isTeamByShape && planInfoUnavailable && !mergedByPlan && !isXSubscriptionPlanName(planName) && !isXSubscriptionMembership(authState.membershipType)) {
+      if (looksLikeUnifiedUsage(pu)) {
+        var sessionForX = buildSessionToken(ctx, accessToken)
+        summaryForX = sessionForX ? fetchSessionJson(ctx, sessionForX, USAGE_SUMMARY_URL, "usage-summary") : null
+      }
+    }
+    var summaryMembership = summaryForX && typeof summaryForX.membershipType === "string" ? summaryForX.membershipType : null
+    var isXPlan = !isTeamAccount && !isTeamByShape && (
+      mergedByPlan ||
+      isXSubscriptionMembership(authState.membershipType) ||
+      isXSubscriptionMembership(summaryMembership) ||
+      isXSubscriptionPlanName(planName) ||
+      (planInfoUnavailable && looksLikeUnifiedUsage(pu))
+    )
+
+    if (isXPlan) {
+      var xTotalPercent = hasTotalUsagePercent ? pu.totalPercentUsed : null
+      if (xTotalPercent === null) {
+        if (!summaryForX) {
+          var xSession = buildSessionToken(ctx, accessToken)
+          summaryForX = xSession ? fetchSessionJson(ctx, xSession, USAGE_SUMMARY_URL, "usage-summary") : null
+          summaryMembership = summaryForX && typeof summaryForX.membershipType === "string" ? summaryForX.membershipType : summaryMembership
+        }
+        var xPlanPct = summaryForX && summaryForX.individualUsage && summaryForX.individualUsage.plan
+        if (xPlanPct && typeof xPlanPct.totalPercentUsed === "number" && Number.isFinite(xPlanPct.totalPercentUsed)) {
+          xTotalPercent = xPlanPct.totalPercentUsed
+        }
+      }
+      if (xTotalPercent !== null) {
+        var xCycleEnd = usage.billingCycleEnd || (summaryForX && summaryForX.billingCycleEnd)
+        var xPlanLabel = planLabelFor(ctx, resolvedPlanName(planName, preferredMembership(membershipType, summaryMembership))) || plan
+        return {
+          plan: xPlanLabel,
+          lines: [
+            ctx.line.progress({
+              label: "Total usage",
+              used: Math.min(100, Math.max(0, xTotalPercent)),
+              limit: 100,
+              format: { kind: "percent" },
+              resetsAt: xCycleEnd ? ctx.util.toIso(xCycleEnd) : null,
+              periodDurationMs: billingPeriodMs,
+            }),
+          ],
+        }
+      }
     }
 
     if (teamPools) {

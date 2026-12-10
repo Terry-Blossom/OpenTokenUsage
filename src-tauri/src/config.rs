@@ -375,6 +375,48 @@ pub fn set_custom_balances(balances: Vec<BalanceEndpoint>) -> Result<(), String>
     })
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AntigravityOAuthConfig {
+    #[serde(default)]
+    pub client_id: String,
+    #[serde(default)]
+    pub client_secret: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AntigravityOAuthFile {
+    #[serde(default)]
+    antigravity_oauth: AntigravityOAuthConfig,
+}
+
+#[tauri::command]
+pub fn get_antigravity_oauth_config() -> AntigravityOAuthConfig {
+    config_path()
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|text| serde_json::from_str::<AntigravityOAuthFile>(&text).ok())
+        .map(|file| file.antigravity_oauth)
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+pub fn set_antigravity_oauth_config(config: AntigravityOAuthConfig) -> Result<(), String> {
+    let cleaned = AntigravityOAuthConfig {
+        client_id: config.client_id.trim().to_string(),
+        client_secret: config.client_secret.trim().to_string(),
+    };
+    let value = serde_json::to_value(&cleaned).map_err(|e| e.to_string())?;
+    update_config(|current| {
+        let mut object = match current {
+            serde_json::Value::Object(object) => object,
+            _ => serde_json::Map::new(),
+        };
+        object.insert("antigravityOauth".into(), value);
+        serde_json::Value::Object(object)
+    })
+}
+
 /// Redacts user info from a proxy URL for safe logging.
 pub fn redact_proxy_url(url: &str) -> String {
     // Simple redaction: look for ://user:pass@ pattern

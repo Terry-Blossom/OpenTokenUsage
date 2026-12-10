@@ -5,10 +5,14 @@
   const BILLING_URL = "https://cli-chat-proxy.grok.com/v1/billing?format=credits"
   const SETTINGS_URL = "https://cli-chat-proxy.grok.com/v1/settings"
   const REFRESH_URL = "https://auth.x.ai/oauth2/token"
+  const CURSOR_EXCHANGE_URL = "https://api2.cursor.sh/auth/exchange_user_api_key"
+  const CURSOR_GROK_BOT_URL = "https://api2.cursor.sh/aiserver.v1.DashboardService/GetSandUsageStatus"
+  const CURSOR_SESSION_CACHE = "cursor-session.json"
   const DEFAULT_CLIENT_ID = "b1a00492-073a-47ea-816f-4c329264a828"
   const TOKEN_AUTH_HEADER = "xai-grok-cli"
   // The shared weekly pool Grok migrated unified-billing users to.
   const WEEKLY_PERIOD_TYPE = "USAGE_PERIOD_TYPE_WEEKLY"
+  const WEEK_MS = 7 * 24 * 60 * 60 * 1000
   const AUTH_REFRESH_BUFFER_MS = 5 * 60 * 1000
   const LOGIN_HINT = "Grok auth expired. Run `grok login` again."
 
@@ -306,7 +310,167 @@
     }
   }
 
+  function loadCursorApiKey(ctx) {
+    if (ctx.host.env && typeof ctx.host.env.get === "function") {
+      const envVars = ["CURSOR_API_KEY", "GROK_API_KEY"]
+      for (let i = 0; i < envVars.length; i++) {
+        try {
+          const val = ctx.host.env.get(envVars[i])
+          if (typeof val === "string" && val.trim().indexOf("crsr_") === 0) {
+            return val.trim()
+          }
+        } catch {}
+      }
+    }
+    const auth = readJson(ctx, AUTH_PATH)
+    if (auth && typeof auth === "object") {
+      for (const k of Object.keys(auth)) {
+        const entry = auth[k]
+        if (!entry || typeof entry !== "object") continue
+        const key = typeof entry.key === "string" ? entry.key.trim() : ""
+        if (key.indexOf("crsr_") === 0) return key
+        const apiKey = typeof entry.apiKey === "string" ? entry.apiKey.trim() : ""
+        if (apiKey.indexOf("crsr_") === 0) return apiKey
+      }
+    }
+    const localKey = readJson(ctx, ctx.app.pluginDataDir + "/api-key.json")
+    if (localKey && typeof localKey.apiKey === "string" && localKey.apiKey.trim().indexOf("crsr_") === 0) {
+      return localKey.apiKey.trim()
+    }
+    return null
+  }
+
+  function cursorKeyFingerprint(ctx, apiKey) {
+    if (!ctx.host.crypto || typeof ctx.host.crypto.sha256Hex !== "function") return null
+    return ctx.host.crypto.sha256Hex(apiKey)
+  }
+
+  function readCachedCursorSession(ctx, apiKey, currentMs) {
+    const cached = readJson(ctx, ctx.app.pluginDataDir + "/" + CURSOR_SESSION_CACHE)
+    if (!cached || typeof cached.accessToken !== "string" || !cached.accessToken) return null
+    const fp = cursorKeyFingerprint(ctx, apiKey)
+    if (fp && cached.fingerprint && cached.fingerprint !== fp) return null
+    const expMs = tokenExpiresAtMs(ctx, cached.accessToken)
+    if (expMs !== null && currentMs >= expMs - AUTH_REFRESH_BUFFER_MS) return null
+    return cached.accessToken
+  }
+
+  function writeCachedCursorSession(ctx, apiKey, accessToken) {
+    try {
+      const fp = cursorKeyFingerprint(ctx, apiKey)
+      ctx.host.fs.writeText(
+        ctx.app.pluginDataDir + "/" + CURSOR_SESSION_CACHE,
+        JSON.stringify({ accessToken, fingerprint: fp || "" })
+      )
+    } catch {}
+  }
+
+  function exchangeCursorApiKey(ctx, apiKey) {
+    let resp
+    try {
+      resp = ctx.util.request({
+        method: "POST",
+        url: CURSOR_EXCHANGE_URL,
+        headers: {
+          Authorization: "Bearer " + apiKey,
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        bodyText: "{}",
+        timeoutMs: 15000,
+      })
+    } catch {
+      throw "Cursor API key (crsr_) exchange failed. Check your connection."
+    }
+    if (ctx.util.isAuthStatus(resp.status)) {
+      throw "Cursor API key (crsr_) authentication failed."
+    }
+    if (resp.status < 200 || resp.status >= 300) {
+      throw "Cursor API key (crsr_) exchange failed (HTTP " + String(resp.status) + ")."
+    }
+    const body = ctx.util.tryParseJson(resp.bodyText)
+    const token =
+      body && (
+        (typeof body.accessToken === "string" && body.accessToken.trim()) ||
+        (typeof body.access_token === "string" && body.access_token.trim()) ||
+        (typeof body.token === "string" && body.token.trim())
+      )
+    if (!token) {
+      throw "Cursor API key (crsr_) exchange response missing access token."
+    }
+    writeCachedCursorSession(ctx, apiKey, token)
+    return token
+  }
+
+  function fetchCursorGrokBot(ctx, token) {
+    try {
+      return ctx.util.request({
+        method: "POST",
+        url: CURSOR_GROK_BOT_URL,
+        headers: {
+          Authorization: "Bearer " + token,
+          "Connect-Protocol-Version": "1",
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        bodyText: "{}",
+        timeoutMs: 10000,
+      })
+    } catch {
+      throw "Cursor Grok Bot request failed. Check your connection."
+    }
+  }
+
+  function probeCursorGrokBot(ctx, cursorApiKey) {
+    const currentMs = nowMs(ctx)
+    let token = readCachedCursorSession(ctx, cursorApiKey, currentMs) || exchangeCursorApiKey(ctx, cursorApiKey)
+    let resp = fetchCursorGrokBot(ctx, token)
+    if (ctx.util.isAuthStatus(resp.status)) {
+      token = exchangeCursorApiKey(ctx, cursorApiKey)
+      resp = fetchCursorGrokBot(ctx, token)
+    }
+    if (ctx.util.isAuthStatus(resp.status)) {
+      throw "Cursor Grok Bot quota unavailable (HTTP " + String(resp.status) + "). This Cursor plan may not include a separate Grok Bot allowance."
+    }
+    if (resp.status < 200 || resp.status >= 300) {
+      throw "Cursor Grok Bot request failed (HTTP " + String(resp.status) + ")."
+    }
+    const usage = ctx.util.tryParseJson(resp.bodyText)
+    if (!usage || typeof usage !== "object") {
+      throw "Cursor Grok Bot response invalid."
+    }
+    if (usage.usesPooledEnterpriseAllowance === true ||
+      usage.hasNonZeroIncludedLimit === false ||
+      usage.includedLimitZero === true) {
+      throw "This Cursor plan does not include a separate Cursor Grok Bot allowance. Check your shared Cursor weekly pool."
+    }
+    const percent = finiteNumber(usage.usagePercent)
+    if (percent === null || percent < 0) {
+      throw "Cursor Grok Bot quota not found. This Cursor plan may not include a separate Grok Bot allowance."
+    }
+    const resetMs = typeof usage.nextResetTimestampUtc === "string" ? ctx.util.parseDateMs(usage.nextResetTimestampUtc) : null
+    const startMs = typeof usage.currentPeriodStart === "string" ? ctx.util.parseDateMs(usage.currentPeriodStart) : null
+    const periodDurationMs = startMs !== null && resetMs !== null && resetMs > startMs ? resetMs - startMs : WEEK_MS
+    return {
+      plan: "Cursor Grok Bot",
+      lines: [
+        ctx.line.progress({
+          label: "Grok Bot",
+          used: clampPercent(percent),
+          limit: 100,
+          format: { kind: "percent" },
+          resetsAt: resetMs !== null ? new Date(resetMs).toISOString() : null,
+          periodDurationMs,
+        }),
+      ],
+    }
+  }
+
   function probe(ctx) {
+    const cursorApiKey = loadCursorApiKey(ctx)
+    if (cursorApiKey) {
+      return probeCursorGrokBot(ctx, cursorApiKey)
+    }
     const auth = loadAuth(ctx)
     const billingResp = ctx.util.retryOnceOnAuth({
       request: (token) => fetchBillingResponse(ctx, token || auth.token),

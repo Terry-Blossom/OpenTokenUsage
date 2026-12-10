@@ -12,7 +12,7 @@
   ],
   "lines": [
     { "type": "badge", "label": "Status", "scope": "overview" },
-    { "type": "progress", "label": "Credits", "scope": "overview", "primaryOrder": 1 },
+    { "type": "progress", "label": "Credits", "scope": "overview", "primaryOrder": 1, "period": "monthly" },
     { "type": "text", "label": "Extra Usage", "scope": "overview" },
     { "type": "progress", "label": "Chat", "scope": "overview", "primaryOrder": 2 },
     { "type": "progress", "label": "Completions", "scope": "overview" }

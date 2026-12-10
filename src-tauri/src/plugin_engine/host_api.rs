@@ -25,7 +25,7 @@ pub(crate) fn silent_command(program: &str) -> Command {
     cmd
 }
 
-const WHITELISTED_ENV_VARS: [&str; 22] = [
+const WHITELISTED_ENV_VARS: [&str; 26] = [
     "GH_HOST",
     "CODEX_HOME",
     "CLAUDE_CONFIG_DIR",
@@ -48,6 +48,10 @@ const WHITELISTED_ENV_VARS: [&str; 22] = [
     "MOONSHOT_API_KEY",
     "KILO_API_KEY",
     "CODEBUFF_API_KEY",
+    "CURSOR_API_KEY",
+    "GROK_API_KEY",
+    "COMMAND_CODE_API_KEY",
+    "COMMAND_CODE_SESSION_COOKIE",
 ];
 const MIN_BLOCKING_TIMEOUT: Duration = Duration::from_millis(1);
 

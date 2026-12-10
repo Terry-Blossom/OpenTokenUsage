@@ -685,3 +685,64 @@ describe("findTightestLimit", () => {
     expect(findTightestLimit({ ...args, pluginStates: {} })).toBeNull()
   })
 })
+
+describe("preferMonthly", () => {
+  it("picks monthlyCandidate when preferMonthly is true and falls back to 30d periodDurationMs", () => {
+    const bars = getTrayPrimaryBars({
+      displayMode: "used",
+      preferMonthly: true,
+      pluginsMeta: [
+        {
+          id: "opencode-go",
+          name: "OpenCode Go",
+          iconUrl: "",
+          primaryCandidates: ["Session"],
+          weeklyCandidate: "Weekly",
+          monthlyCandidate: "Monthly",
+          lines: [],
+        },
+        {
+          id: "custom",
+          name: "Custom",
+          iconUrl: "",
+          primaryCandidates: ["Session"],
+          lines: [],
+        },
+      ],
+      pluginSettings: { order: ["opencode-go", "custom"], disabled: [] },
+      pluginStates: {
+        "opencode-go": {
+          data: {
+            providerId: "opencode-go",
+            displayName: "OpenCode Go",
+            iconUrl: "",
+            lines: [
+              { type: "progress", label: "Session", used: 10, limit: 100, format: { kind: "percent" } },
+              { type: "progress", label: "Weekly", used: 20, limit: 100, format: { kind: "percent" } },
+              { type: "progress", label: "Monthly", used: 45, limit: 100, format: { kind: "percent" } },
+            ],
+          },
+          loading: false,
+          error: null,
+        },
+        custom: {
+          data: {
+            providerId: "custom",
+            displayName: "Custom",
+            iconUrl: "",
+            lines: [
+              { type: "progress", label: "Session", used: 15, limit: 100, format: { kind: "percent" }, periodDurationMs: 5 * 3600_000 },
+              { type: "progress", label: "Monthly", used: 80, limit: 100, format: { kind: "percent" }, periodDurationMs: 30 * 24 * 3600_000 },
+            ],
+          },
+          loading: false,
+          error: null,
+        },
+      },
+    })
+    expect(bars).toEqual([
+      { id: "opencode-go", fraction: 0.45, label: "Monthly", monthly: true },
+      { id: "custom", fraction: 0.8, label: "Monthly", monthly: true },
+    ])
+  })
+})

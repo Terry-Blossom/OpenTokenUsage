@@ -136,13 +136,58 @@
     }
   }
 
+  function loadManualOAuthTokens(ctx) {
+    if (!ctx.app || !ctx.app.pluginDataDir || !ctx.host.fs) return null
+    var path = ctx.app.pluginDataDir + "/oauth-tokens.json"
+    try {
+      if (!ctx.host.fs.exists(path)) return null
+      var data = ctx.util.tryParseJson(ctx.host.fs.readText(path))
+      if (!data || typeof data !== "object") return null
+      var accessToken = trimString(data.accessToken || data.access_token) || null
+      var refreshToken = trimString(data.refreshToken || data.refresh_token) || null
+      var expirySeconds = typeof data.expirySeconds === "number" ? data.expirySeconds : null
+      if (!accessToken && !refreshToken) return null
+      return { accessToken: accessToken, refreshToken: refreshToken, expirySeconds: expirySeconds }
+    } catch (e) {
+      ctx.host.log.warn("failed to read oauth-tokens.json: " + String(e))
+      return null
+    }
+  }
+
   function loadOAuthTokenCandidates(ctx) {
     var candidates = []
+    var manual = loadManualOAuthTokens(ctx)
+    if (manual) candidates.push(manual)
     for (var i = 0; i < STATE_DBS.length; i++) {
       var tokens = loadOAuthTokensFromDb(ctx, STATE_DBS[i])
       if (tokens) candidates.push(tokens)
     }
     return candidates
+  }
+
+  function resolveOAuthClientConfig(ctx) {
+    var clientId = GOOGLE_CLIENT_ID
+    var clientSecret = GOOGLE_CLIENT_SECRET
+    if (ctx.app && ctx.app.appDataDir && ctx.host.fs) {
+      try {
+        var configPath = ctx.app.appDataDir + "/config.json"
+        if (ctx.host.fs.exists(configPath)) {
+          var cfg = ctx.util.tryParseJson(ctx.host.fs.readText(configPath))
+          var oauth = cfg && cfg.antigravityOauth
+          if (oauth && typeof oauth === "object") {
+            if (typeof oauth.clientId === "string" && oauth.clientId.trim()) {
+              clientId = oauth.clientId.trim()
+            }
+            if (typeof oauth.clientSecret === "string" && oauth.clientSecret.trim()) {
+              clientSecret = oauth.clientSecret.trim()
+            }
+          }
+        }
+      } catch (e) {
+        ctx.host.log.warn("failed to read antigravityOauth config: " + String(e))
+      }
+    }
+    return { clientId: clientId, clientSecret: clientSecret }
   }
 
   // --- Google OAuth token refresh ---
@@ -154,6 +199,7 @@
       ctx.host.log.warn("refresh skipped: no refresh token")
       return null
     }
+    var oauthCfg = resolveOAuthClientConfig(ctx)
     ctx.host.log.info("attempting Google OAuth token refresh")
     try {
       var resp = ctx.host.http.request({
@@ -161,8 +207,8 @@
         url: GOOGLE_OAUTH_URL,
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         bodyText:
-          "client_id=" + encodeURIComponent(GOOGLE_CLIENT_ID) +
-          "&client_secret=" + encodeURIComponent(GOOGLE_CLIENT_SECRET) +
+          "client_id=" + encodeURIComponent(oauthCfg.clientId) +
+          "&client_secret=" + encodeURIComponent(oauthCfg.clientSecret) +
           "&refresh_token=" + encodeURIComponent(refreshTokenValue) +
           "&grant_type=refresh_token",
         timeoutMs: 15000,

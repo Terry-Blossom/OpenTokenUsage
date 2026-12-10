@@ -530,4 +530,63 @@ describe("grok plugin", () => {
     const plugin = await loadPlugin()
     expect(() => plugin.probe(ctx)).toThrow("Grok billing response changed.")
   })
+
+  it("exchanges crsr_ API key for Cursor Grok Bot and re-exchanges on 401", async () => {
+    const ctx = makeCtx()
+    ctx.host.env.get.mockImplementation((name) => (name === "CURSOR_API_KEY" ? "crsr_grok_123" : null))
+    let exchanges = 0
+    ctx.host.http.request.mockImplementation((opts) => {
+      if (String(opts.url).includes("/auth/exchange_user_api_key")) {
+        expect(opts.headers.Authorization).toBe("Bearer crsr_grok_123")
+        exchanges += 1
+        return {
+          status: 200,
+          bodyText: JSON.stringify({ accessToken: exchanges === 1 ? "tok-1" : "tok-2" }),
+        }
+      }
+      if (String(opts.url).includes("GetSandUsageStatus")) {
+        if (opts.headers.Authorization === "Bearer tok-1") {
+          return { status: 401, bodyText: "" }
+        }
+        expect(opts.headers.Authorization).toBe("Bearer tok-2")
+        return {
+          status: 200,
+          bodyText: JSON.stringify({
+            usagePercent: 34.5,
+            hasNonZeroIncludedLimit: true,
+            nextResetTimestampUtc: "2026-02-13T04:01:09.238389Z",
+          }),
+        }
+      }
+      return { status: 404, bodyText: "" }
+    })
+
+    const plugin = await loadPlugin()
+    const res = plugin.probe(ctx)
+    expect(exchanges).toBe(2)
+    expect(res.plan).toBe("Cursor Grok Bot")
+    expect(res.lines).toHaveLength(1)
+    expect(res.lines[0].label).toBe("Grok Bot")
+    expect(res.lines[0].used).toBe(34.5)
+  })
+
+  it("clarifies Grok Bot error when Cursor plan has no separate Grok Bot allowance", async () => {
+    const ctx = makeCtx()
+    ctx.host.env.get.mockImplementation((name) => (name === "GROK_API_KEY" ? "crsr_pooled" : null))
+    ctx.host.http.request.mockImplementation((opts) => {
+      if (String(opts.url).includes("/auth/exchange_user_api_key")) {
+        return { status: 200, bodyText: JSON.stringify({ accessToken: "tok-pooled" }) }
+      }
+      if (String(opts.url).includes("GetSandUsageStatus")) {
+        return {
+          status: 200,
+          bodyText: JSON.stringify({ usesPooledEnterpriseAllowance: true }),
+        }
+      }
+      return { status: 404, bodyText: "" }
+    })
+
+    const plugin = await loadPlugin()
+    expect(() => plugin.probe(ctx)).toThrow("does not include a separate Cursor Grok Bot allowance")
+  })
 })

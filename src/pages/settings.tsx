@@ -99,6 +99,7 @@ import type { AccountsChange } from "@/lib/accounts";
 import { AccountsSection } from "@/components/accounts-section";
 import { ClaudeCodeSection } from "@/components/claude-code-section";
 import { CustomBalancesSection } from "@/components/custom-balances-section";
+import { AntigravityOAuthSection } from "@/components/antigravity-oauth-section";
 import { useAppPreferencesStore } from "@/stores/app-preferences-store";
 import { hasNewFeature, NewFeaturesContext, useNewFeatures } from "@/lib/new-features";
 
@@ -1330,6 +1331,8 @@ export function SettingsPage({
         <AccountsSection onAccountsChanged={onAccountsChanged} />
 
         <CustomBalancesSection />
+
+        <AntigravityOAuthSection />
 
         <ClaudeCodeSection />
       </TabsContent>

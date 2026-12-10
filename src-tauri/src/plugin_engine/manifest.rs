@@ -109,6 +109,15 @@ pub fn weekly_candidate(lines: &[ManifestLine]) -> Option<&str> {
         .map(|line| line.label.as_str())
 }
 
+/// Label of the progress line marked `"period": "monthly"`, if any.
+/// Drives the taskbar/tray monthly-metric preference; first match wins.
+pub fn monthly_candidate(lines: &[ManifestLine]) -> Option<&str> {
+    lines
+        .iter()
+        .find(|line| line.line_type == "progress" && line.period.as_deref() == Some("monthly"))
+        .map(|line| line.label.as_str())
+}
+
 fn load_single_plugin(
     plugin_dir: &std::path::Path,
 ) -> Result<LoadedPlugin, Box<dyn std::error::Error>> {
@@ -141,9 +150,9 @@ fn load_single_plugin(
                     line.label,
                     line.line_type
                 );
-            } else if period != "weekly" {
+            } else if period != "weekly" && period != "monthly" {
                 log::warn!(
-                    "plugin {} line '{}' has unsupported period '{}'; only \"weekly\" is recognized",
+                    "plugin {} line '{}' has unsupported period '{}'; only \"weekly\" and \"monthly\" are recognized",
                     manifest.id,
                     line.label,
                     period
@@ -429,6 +438,29 @@ mod tests {
         );
 
         assert_eq!(weekly_candidate(&manifest.lines), None);
+    }
+
+    #[test]
+    fn monthly_candidate_is_resolved() {
+        let manifest = parse_manifest(
+            r#"
+            {
+              "schemaVersion": 1,
+              "id": "x",
+              "name": "X",
+              "version": "0.0.1",
+              "entry": "plugin.js",
+              "icon": "icon.svg",
+              "brandColor": null,
+              "lines": [
+                { "type": "progress", "label": "Session", "scope": "overview", "primaryOrder": 1 },
+                { "type": "progress", "label": "Monthly", "scope": "detail", "period": "monthly" }
+              ]
+            }
+            "#,
+        );
+
+        assert_eq!(monthly_candidate(&manifest.lines), Some("Monthly"));
     }
 
     #[test]

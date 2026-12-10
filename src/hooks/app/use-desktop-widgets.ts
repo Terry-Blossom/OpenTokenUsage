@@ -107,6 +107,7 @@ export function useDesktopWidgets(args: {
       order: ordered.order,
       primaryBars: getTrayPrimaryBars(barArgs),
       weeklyBars: getTrayPrimaryBars({ ...barArgs, preferWeekly: true }),
+      monthlyBars: getTrayPrimaryBars({ ...barArgs, preferMonthly: true }),
       pluginsMeta,
       pluginStates,
       onLightTaskbar: plateLight,

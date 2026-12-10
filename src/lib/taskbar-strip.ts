@@ -195,6 +195,7 @@ export function buildTaskbarStripItems(args: {
   order: string[]
   primaryBars: TrayPrimaryBar[]
   weeklyBars: TrayPrimaryBar[]
+  monthlyBars?: TrayPrimaryBar[]
   pluginsMeta: PluginMeta[]
   pluginStates: Record<string, { data: PluginOutput | null } | undefined>
   onLightTaskbar: boolean
@@ -211,7 +212,7 @@ export function buildTaskbarStripItems(args: {
   /** Live token rates, already written ("1.2M/min"), added after a card's first number. */
   rates?: Record<string, string>
 }): TaskbarStripItem[] {
-  const { order, primaryBars, weeklyBars, pluginsMeta, pluginStates, onLightTaskbar, logoColors, displayMode, style } = args
+  const { order, primaryBars, weeklyBars, monthlyBars = [], pluginsMeta, pluginStates, onLightTaskbar, logoColors, displayMode, style } = args
   const activity = args.activity ?? {}
   const moneyText = args.moneyText ?? ((value: string) => value)
   const taskbarColor = onLightTaskbar ? "black" : "white"
@@ -219,6 +220,7 @@ export function buildTaskbarStripItems(args: {
   const metaById = new Map(pluginsMeta.map((meta) => [meta.id, meta]))
   const primaryById = new Map(primaryBars.map((bar) => [bar.id, bar]))
   const weeklyById = new Map(weeklyBars.map((bar) => [bar.id, bar]))
+  const monthlyById = new Map(monthlyBars.map((bar) => [bar.id, bar]))
   const text = (bar: TrayPrimaryBar | undefined) => {
     const percent = formatTrayPercentText(bar?.fraction)
     if (percent === "--%") return "--"
@@ -236,11 +238,26 @@ export function buildTaskbarStripItems(args: {
   const percentLines = (primary: TrayPrimaryBar) => {
     const weekly = weeklyById.get(primary.id)
     const hasWeekly = weekly?.weekly === true && weekly.label !== primary.label
+    const monthly = monthlyById.get(primary.id)
+    const hasMonthly = monthly?.monthly === true && monthly.label !== primary.label
+    const secondary = hasWeekly ? weekly : hasMonthly ? monthly : undefined
+    const hasSecondary = secondary !== undefined
     // Followed, and Settings wants it in detail (else it only goes first).
     const focused = primary.id === args.focusId && style.followDetail
     const mode = focused ? "both" : (style.lineModes[primary.id] ?? "both")
     // A provider with one line shows it whatever the mode (e.g. a weekly-only plan).
-    const bars = !hasWeekly ? [primary] : mode === "session" ? [primary] : mode === "weekly" ? [weekly] : [primary, weekly]
+    const bars =
+      mode === "monthly" && hasMonthly
+        ? [monthly]
+        : !hasSecondary
+          ? [primary]
+          : mode === "session"
+            ? [primary]
+            : mode === "weekly"
+              ? [hasWeekly ? weekly! : secondary!]
+              : mode === "monthly"
+                ? [secondary!]
+                : [primary, secondary!]
     return bars.map((bar) => ({
       text: focused ? detailText(primary.id, bar) : text(bar),
       ...(focused ? { value: text(bar) } : {}),

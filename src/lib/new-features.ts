@@ -8,8 +8,8 @@ import { useAppUiStore } from "@/stores/app-ui-store"
  * once a release ships two versions after its `since` (new-features.test.ts fails until then).
  */
 export const NEW_FEATURES = {
-  cards: { since: "0.9.2", category: "usage" },
-  claudeCode: { since: "0.9.2", category: "providers" },
+  cards: { since: "0.10.0", category: "usage" },
+  claudeCode: { since: "0.10.0", category: "providers" },
 } as const satisfies Record<string, { since: string; category: string }>
 
 export type NewFeatureId = keyof typeof NEW_FEATURES

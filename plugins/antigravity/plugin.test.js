@@ -2710,4 +2710,53 @@ describe("antigravity plugin", () => {
     expect(planCalls).toHaveLength(1)
     expect(planCalls[0].timeoutMs).toBeLessThanOrEqual(5000)
   })
+
+  it("uses configured antigravityOauth clientId and clientSecret during refresh and reads oauth-tokens.json", async () => {
+    const ctx = makeCtx()
+    ctx.host.ls.discover.mockReturnValue(null)
+    ctx.host.fs.writeText(
+      ctx.app.appDataDir + "/config.json",
+      JSON.stringify({
+        antigravityOauth: {
+          clientId: "custom-client-id.apps.googleusercontent.com",
+          clientSecret: "custom-client-secret",
+        },
+      })
+    )
+    ctx.host.fs.writeText(
+      ctx.app.pluginDataDir + "/oauth-tokens.json",
+      JSON.stringify({
+        accessToken: "ya29.expired",
+        refreshToken: "1//custom-refresh",
+        expirySeconds: 1,
+      })
+    )
+
+    ctx.host.http.request.mockImplementation((opts) => {
+      const url = String(opts.url)
+      if (url.includes("oauth2.googleapis.com/token")) {
+        expect(opts.bodyText).toContain("client_id=custom-client-id.apps.googleusercontent.com")
+        expect(opts.bodyText).toContain("client_secret=custom-client-secret")
+        expect(opts.bodyText).toContain("refresh_token=1%2F%2Fcustom-refresh")
+        return {
+          status: 200,
+          bodyText: JSON.stringify({ access_token: "ya29.refreshed", expires_in: 3600 }),
+        }
+      }
+      if (url.includes("retrieveUserQuotaSummary")) {
+        expect(opts.headers["User-Agent"]).toContain("antigravity/")
+        expect(opts.headers.Authorization).toBe("Bearer ya29.refreshed")
+        return { status: 200, bodyText: JSON.stringify(makeQuotaSummaryPayload()) }
+      }
+      if (url.includes("loadCodeAssist")) {
+        return { status: 200, bodyText: JSON.stringify(makeAgyLoadResponse({ paidTier: { id: "g1-pro-tier" } })) }
+      }
+      return { status: 500, bodyText: "" }
+    })
+
+    const plugin = await loadPlugin()
+    const result = plugin.probe(ctx)
+    expect(result.plan).toBe("Google AI Pro")
+    expect(result.lines.map((l) => l.label)).toEqual(["Session", "Weekly", "Claude", "Claude Weekly"])
+  })
 })

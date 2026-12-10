@@ -1,5 +1,6 @@
 mod accounts;
 mod alert_sound;
+mod antigravity_oauth;
 mod autostart;
 mod capture_privacy;
 mod claude_sessions;
@@ -90,6 +91,9 @@ pub struct PluginMeta {
     /// Label of the progress line marked `"period": "weekly"`, if any.
     /// Drives the menubar weekly-metric preference.
     pub weekly_candidate: Option<String>,
+    /// Label of the progress line marked `"period": "monthly"`, if any.
+    /// Drives the taskbar/tray monthly-metric preference.
+    pub monthly_candidate: Option<String>,
     pub status_page_url: Option<String>,
 }
 
@@ -533,6 +537,9 @@ fn list_plugins(state: tauri::State<'_, Mutex<AppState>>) -> Vec<PluginMeta> {
             let weekly_candidate: Option<String> =
                 plugin_engine::manifest::weekly_candidate(&plugin.manifest.lines)
                     .map(str::to_string);
+            let monthly_candidate: Option<String> =
+                plugin_engine::manifest::monthly_candidate(&plugin.manifest.lines)
+                    .map(str::to_string);
 
             PluginMeta {
                 id: plugin.manifest.id,
@@ -560,6 +567,7 @@ fn list_plugins(state: tauri::State<'_, Mutex<AppState>>) -> Vec<PluginMeta> {
                     .collect(),
                 primary_candidates,
                 weekly_candidate,
+                monthly_candidate,
                 status_page_url: plugin.manifest.status_page_url,
             }
         })
@@ -646,6 +654,11 @@ pub fn run() {
             config::set_proxy_setting,
             config::get_custom_balances,
             config::set_custom_balances,
+            config::get_antigravity_oauth_config,
+            config::set_antigravity_oauth_config,
+            antigravity_oauth::start_antigravity_oauth,
+            antigravity_oauth::has_antigravity_oauth_tokens,
+            antigravity_oauth::clear_antigravity_oauth_tokens,
             tokscale::tokscale_spend,
             whats_new::whats_new_video,
             whats_new::forget_whats_new_video,

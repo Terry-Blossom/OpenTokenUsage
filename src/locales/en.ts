@@ -848,6 +848,20 @@ export const en = {
   "label.Auto usage": "Auto usage",
   "label.API usage": "API usage",
   "label.On-demand": "On-demand",
+
+  "settings.antigravity.title": "Antigravity OAuth",
+  "settings.antigravity.desc": "Configure Google OAuth Client ID and Secret for browser sign-in and token refresh",
+  "settings.antigravity.clientId": "Google OAuth Client ID",
+  "settings.antigravity.clientSecret": "Google OAuth Client Secret",
+  "settings.antigravity.show": "Show",
+  "settings.antigravity.hide": "Hide",
+  "settings.antigravity.save": "Save",
+  "settings.antigravity.signIn": "Sign in with Google",
+  "settings.antigravity.signingIn": "Signing in...",
+  "settings.antigravity.signOut": "Sign out",
+  "settings.antigravity.saved": "Saved",
+  "settings.antigravity.signedIn": "Signed in to Antigravity",
+  "settings.antigravity.signedOut": "Signed out",
 } as const
 
 export type MessageKey = keyof typeof en

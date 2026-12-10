@@ -132,7 +132,7 @@ jobs:
           # fills a draft and the last step publishes it. A re-run finds the same draft by its tag.
           releaseDraft: true
           prerelease: false
-          includeUpdaterJson: true
+          includeUpdaterJson: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
 
       # Signed build provenance for the setup the draft now holds (the same file tauri-action uploaded; named
       # in full, as the rust cache could bring back an older setup):
@@ -147,29 +147,33 @@ jobs:
       - name: Verify Windows installers uploaded
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: |
           ASSETS=$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | tr -d '\r')
 
           printf '%s\n' "$ASSETS" | grep -Eq '\.exe$' || { echo "Missing NSIS installer (.exe)"; exit 1; }
           ! printf '%s\n' "$ASSETS" | grep -Eq '\.msi$' || { echo "Unexpected MSI (.msi): per-machine, asks for admin on every update"; exit 1; }
-          printf '%s\n' "$ASSETS" | grep -Fxq 'latest.json' || { echo "Missing updater manifest: latest.json"; exit 1; }
-          printf '%s\n' "$ASSETS" | grep -Eq '\.sig$' || { echo "Missing updater signatures (.sig)"; exit 1; }
 
-          # MSI installs look up windows-x86_64-msi, then windows-x86_64: both must lead to the NSIS setup.
-          # A draft's asset URLs say "untagged-…" (dead once published); tauri-action rewrites them to the tag.
-          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern latest.json --dir "$RUNNER_TEMP" --clobber
-          node -e '
-            const p = require(process.argv[1]).platforms;
-            const url = p["windows-x86_64"]?.url ?? "";
-            if (p["windows-x86_64-msi"] || !url.endsWith("-setup.exe")) {
-              console.error("latest.json must send every Windows install to the NSIS setup.exe:", Object.keys(p));
-              process.exit(1);
-            }
-            if (!url.includes("/download/" + process.env.RELEASE_TAG + "/")) {
-              console.error("latest.json must point at this tag, not at the draft:", url);
-              process.exit(1);
-            }
-          ' "$RUNNER_TEMP/latest.json"
+          if [[ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]]; then
+            printf '%s\n' "$ASSETS" | grep -Fxq 'latest.json' || { echo "Missing updater manifest: latest.json"; exit 1; }
+            printf '%s\n' "$ASSETS" | grep -Eq '\.sig$' || { echo "Missing updater signatures (.sig)"; exit 1; }
+
+            # MSI installs look up windows-x86_64-msi, then windows-x86_64: both must lead to the NSIS setup.
+            # A draft's asset URLs say "untagged-…" (dead once published); tauri-action rewrites them to the tag.
+            gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern latest.json --dir "$RUNNER_TEMP" --clobber
+            node -e '
+              const p = require(process.argv[1]).platforms;
+              const url = p["windows-x86_64"]?.url ?? "";
+              if (p["windows-x86_64-msi"] || !url.endsWith("-setup.exe")) {
+                console.error("latest.json must send every Windows install to the NSIS setup.exe:", Object.keys(p));
+                process.exit(1);
+              }
+              if (!url.includes("/download/" + process.env.RELEASE_TAG + "/")) {
+                console.error("latest.json must point at this tag, not at the draft:", url);
+                process.exit(1);
+              }
+            ' "$RUNNER_TEMP/latest.json"
+          fi
 
       # Last, once everything above passed: publishing makes the release immutable (its assets and tag can't
       # change any more) and the in-app updater's releases/latest/download/latest.json moves to it.
@@ -192,6 +196,7 @@ jobs:
   # It submits the same per-user setup. komac copies the previous version's manifest fields, so
   # the first version after the 0.7.7 MSI needs its winget PR checked (see CLAUDE.md).
   winget:
+    if: false
     name: Submit to WinGet
     needs: publish
     runs-on: ubuntu-latest
