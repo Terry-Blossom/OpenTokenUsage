@@ -1078,7 +1078,7 @@ fn inject_env<'js>(
                 return value.clone();
             }
 
-            resolve_env_value(&name)
+            resolve_env_value(&name).or_else(|| crate::credential_sync::synced_env_value(&name))
         })?,
     )?;
     host.set("env", env_obj)?;

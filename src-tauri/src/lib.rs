@@ -7,6 +7,7 @@ mod claude_sessions;
 mod claude_statusline;
 mod clipboard_image;
 mod config;
+mod credential_sync;
 mod data_dirs;
 mod foreground;
 mod local_http_api;
@@ -599,6 +600,7 @@ pub fn run() {
     // Tauri's app data dir on Windows; config.rs is read before the app (and its path resolver) exists.
     if let Some(data) = dirs::data_dir() {
         config::init(data.join(&context.config().identifier));
+        credential_sync::init(data.join(&context.config().identifier));
     }
 
     tauri::Builder::default()
@@ -691,6 +693,10 @@ pub fn run() {
             usage_projects::usage_by_day,
             usage_spikes::usage_spikes,
             settings_backup::export_settings,
+            credential_sync::export_credential_sync,
+            credential_sync::import_credential_sync,
+            credential_sync::synced_credentials_status,
+            credential_sync::clear_synced_credentials,
             alert_sound::play_alert_sound,
             alert_sound::save_custom_alert_sound
         ])

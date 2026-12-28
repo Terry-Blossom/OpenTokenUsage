@@ -68,7 +68,7 @@ pub fn read_wrapped_key(local_state_json: &str) -> Result<Vec<u8>, String> {
 const CACHE_ENTROPY: &[u8] = b"OpenTokenUsage cursor token cache";
 
 #[cfg(windows)]
-fn dpapi_call(protect: bool, payload: &[u8], entropy: &[u8], failure: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn dpapi_call(protect: bool, payload: &[u8], entropy: &[u8], failure: &str) -> Result<Vec<u8>, String> {
     use std::ptr;
     use windows_sys::Win32::Foundation::{LocalFree, HLOCAL};
     use windows_sys::Win32::Security::Cryptography::{CryptProtectData, CryptUnprotectData, CRYPT_INTEGER_BLOB};
